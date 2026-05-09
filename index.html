@@ -1,88 +1,258 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Family Travel Map</title>
+    
+    <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background: #f4f4f9; }
-        #map { height: 600px; width: 100%; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
-        .controls { margin-bottom: 20px; background: white; padding: 20px; border-radius: 10px; }
-        .thumb { width: 100px; border-radius: 5px; margin-top: 5px; }
+        :root {
+            --primary: #3498db;
+            --danger: #e74c3c;
+            --bg: #f4f7f6;
+        }
+
+        body { 
+            font-family: 'Segoe UI', system-ui, sans-serif; 
+            margin: 0; 
+            padding: 20px; 
+            background: var(--bg); 
+            color: #333;
+        }
+
+        .container { max-width: 1000px; margin: 0 auto; }
+
+        /* Step Card Styling */
+        .card {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            margin-bottom: 20px;
+        }
+
+        #map { 
+            height: 500px; 
+            width: 100%; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1); 
+            display: none; /* Hidden until points are plotted */
+        }
+
+        /* Verification Grid */
+        #preview-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+
+        .photo-item {
+            background: #fff;
+            border: 1px solid #ddd;
+            padding: 8px;
+            border-radius: 8px;
+            text-align: center;
+            position: relative;
+        }
+
+        .photo-item img {
+            width: 100%;
+            height: 100px;
+            object-fit: cover;
+            border-radius: 4px;
+        }
+
+        .no-gps { border: 2px solid var(--danger); background: #fff5f5; }
+        
+        .status-badge {
+            font-size: 10px;
+            font-weight: bold;
+            padding: 2px 5px;
+            border-radius: 4px;
+            display: inline-block;
+            margin-top: 5px;
+        }
+
+        .btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: opacity 0.2s;
+        }
+
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-danger { background: var(--danger); padding: 5px 10px; font-size: 11px; margin-top: 8px; }
+
+        .thumb { width: 120px; border-radius: 4px; margin-top: 5px; }
     </style>
 </head>
 <body>
 
-    <div class="controls">
-        <h2>🌍 Our Travel Path</h2>
-        <p>Upload your photos to see the journey mapped out with a timeline.</p>
-        <input type="file" id="upload" accept="image/*" multiple>
+<div class="container">
+    <div class="card">
+        <h2>🌍 Family Travel Map</h2>
+        
+        <!-- STEP 1: UPLOAD -->
+        <div id="step1">
+            <p>Select photos from your trip to generate a journey map.</p>
+            <input type="file" id="upload" accept="image/*" multiple>
+        </div>
+
+        <!-- STEP 2: VERIFY -->
+        <div id="step2" style="display:none;">
+            <h3>Step 2: Verify Photo Data</h3>
+            <p>Photos in <span style="color:var(--danger)">red</span> are missing GPS data and will be ignored.</p>
+            <div id="preview-grid"></div>
+            <button id="btn-to-step3" class="btn">Next: Plot on Map</button>
+        </div>
+
+        <!-- STEP 3: CONNECT -->
+        <div id="step3" style="display:none;">
+            <h3>Step 3: Create Your Path</h3>
+            <p>Points have been added to the map. Ready to connect the dots?</p>
+            <button id="btn-draw-line" class="btn">Draw Travel Path</button>
+            <button onclick="location.reload()" class="btn" style="background:#95a5a6">Start Over</button>
+        </div>
     </div>
-    
+
     <div id="map"></div>
+</div>
 
-    <script src="https://cdn.jsdelivr.net/npm/exif-reader-js/dist/exif-reader.min.js"></script>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/exif-reader-js/dist/exif-reader.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-    <script>
-        const map = L.map('map').setView([20, 0], 2);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+<script>
+    let photoData = [];
+    const map = L.map('map').setView([20, 0], 2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap'
+    }).addTo(map);
 
-        document.getElementById('upload').addEventListener('change', async function(e) {
-            const files = Array.from(e.target.files);
-            let photoData = [];
+    const uploadInput = document.getElementById('upload');
+    const step1 = document.getElementById('step1');
+    const step2 = document.getElementById('step2');
+    const step3 = document.getElementById('step3');
+    const grid = document.getElementById('preview-grid');
 
-            for (let file of files) {
-                await new Promise((resolve) => {
-                    const reader = new FileReader();
-                    reader.onload = function(event) {
-                        try {
-                            const tags = ExifReader.load(event.target.result);
-                            if (tags.GPSLatitude && tags.GPSLongitude) {
-                                // Create a URL for the thumbnail
-                                const imgUrl = URL.createObjectURL(file);
-                                
-                                photoData.push({
-                                    lat: tags.GPSLatitude.description,
-                                    lon: tags.GPSLongitude.description,
-                                    time: tags.DateTimeOriginal ? tags.DateTimeOriginal.description : "Unknown Time",
-                                    name: file.name,
-                                    url: imgUrl
-                                });
-                            }
-                        } catch (e) { console.error(e); }
-                        resolve();
-                    };
-                    reader.readAsArrayBuffer(file);
-                });
+    // --- STEP 1: HANDLING UPLOAD ---
+    uploadInput.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files);
+        
+        for (const file of files) {
+            try {
+                const tags = await ExifReader.load(file);
+                let lat = null, lon = null, dateStr = "Unknown Date";
+
+                if (tags.GPSLatitude && tags.GPSLongitude) {
+                    lat = tags.GPSLatitude.description;
+                    lon = tags.GPSLongitude.description;
+                }
+
+                if (tags.DateTimeOriginal) {
+                    // Standardize EXIF date format for JS
+                    dateStr = tags.DateTimeOriginal.description.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
+                }
+
+                const id = Math.random().toString(36).substr(2, 9);
+                const photoObj = {
+                    id,
+                    lat: lat ? parseFloat(lat) : null,
+                    lon: lon ? parseFloat(lon) : null,
+                    time: new Date(dateStr),
+                    displayTime: dateStr,
+                    name: file.name,
+                    url: URL.createObjectURL(file)
+                };
+
+                photoData.push(photoObj);
+                renderCard(photoObj);
+
+            } catch (err) {
+                console.error("Error reading EXIF:", err);
             }
+        }
 
-            // 1. Sort by time so the line follows the actual trip order
-            photoData.sort((a, b) => new Date(a.time.replace(/:/g, '-')) - new Date(b.time.replace(/:/g, '-')));
+        step1.style.display = 'none';
+        step2.style.display = 'block';
+    });
 
-            // 2. Draw the Path (Line)
-            const pathPoints = photoData.map(p => [p.lat, p.lon]);
-            if (pathPoints.length > 1) {
-                L.polyline(pathPoints, {color: 'blue', weight: 3, opacity: 0.6, dashArray: '10, 10'}).addTo(map);
-            }
+    function renderCard(p) {
+        const div = document.createElement('div');
+        div.className = `photo-item ${!p.lat ? 'no-gps' : ''}`;
+        div.id = `card-${p.id}`;
+        div.innerHTML = `
+            <img src="${p.url}">
+            <div class="status-badge" style="background:${p.lat ? '#d4edda' : '#f8d7da'}">
+                ${p.lat ? '📍 Location Found' : '⚠️ No GPS'}
+            </div>
+            <button class="btn btn-danger" onclick="removePhoto('${p.id}')">Remove</button>
+        `;
+        grid.appendChild(div);
+    }
 
-            // 3. Add Markers with Thumbnails
-            photoData.forEach(p => {
-                const popupContent = `
-                    <div style="text-align:center">
-                        <b>${p.time}</b><br>
-                        <img src="${p.url}" class="thumb"><br>
-                        ${p.name}
-                    </div>
-                `;
-                L.marker([p.lat, p.lon]).addTo(map).bindPopup(popupContent);
-            });
+    window.removePhoto = (id) => {
+        photoData = photoData.filter(p => p.id !== id);
+        document.getElementById(`card-${id}`).remove();
+    };
 
-            // Zoom to fit all markers
-            if (pathPoints.length > 0) {
-                const bounds = new L.LatLngBounds(pathPoints);
-                map.fitBounds(bounds, {padding: [50, 50]});
-            }
+    // --- STEP 2: PLOT POINTS ---
+    document.getElementById('btn-to-step3').addEventListener('click', () => {
+        // Filter out photos without GPS
+        photoData = photoData.filter(p => p.lat !== null);
+        
+        // Sort chronologically
+        photoData.sort((a, b) => a.time - b.time);
+
+        if (photoData.length === 0) {
+            alert("No photos with GPS data found!");
+            return;
+        }
+
+        document.getElementById('map').style.display = 'block';
+        map.invalidateSize(); // Refresh map container size
+
+        photoData.forEach(p => {
+            const popup = `
+                <div style="text-align:center">
+                    <strong>${p.displayTime}</strong><br>
+                    <img src="${p.url}" class="thumb">
+                </div>`;
+            L.marker([p.lat, p.lon]).addTo(map).bindPopup(popup);
         });
-    </script>
+
+        const bounds = photoData.map(p => [p.lat, p.lon]);
+        map.fitBounds(bounds, {padding: [50, 50]});
+
+        step2.style.display = 'none';
+        step3.style.display = 'block';
+    });
+
+    // --- STEP 3: DRAW LINE ---
+    document.getElementById('btn-draw-line').addEventListener('click', function() {
+        const pathPoints = photoData.map(p => [p.lat, p.lon]);
+        if (pathPoints.length > 1) {
+            L.polyline(pathPoints, {
+                color: '#3498db',
+                weight: 4,
+                opacity: 0.6,
+                dashArray: '10, 10'
+            }).addTo(map);
+            this.disabled = true;
+            this.innerText = "Journey Connected!";
+        } else {
+            alert("Need at least 2 points to draw a path!");
+        }
+    });
+</script>
+
 </body>
 </html>
