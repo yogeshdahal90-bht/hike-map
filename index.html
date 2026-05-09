@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Family Travel Map</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background: #f4f4f9; }
+        #map { height: 600px; width: 100%; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        .controls { margin-bottom: 20px; background: white; padding: 20px; border-radius: 10px; }
+        .thumb { width: 100px; border-radius: 5px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <h2>🌍 Our Travel Path</h2>
+        <p>Upload your photos to see the journey mapped out with a timeline.</p>
+        <input type="file" id="upload" accept="image/*" multiple>
+    </div>
+    
+    <div id="map"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/exif-reader-js/dist/exif-reader.min.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        const map = L.map('map').setView([20, 0], 2);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        document.getElementById('upload').addEventListener('change', async function(e) {
+            const files = Array.from(e.target.files);
+            let photoData = [];
+
+            for (let file of files) {
+                await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = function(event) {
+                        try {
+                            const tags = ExifReader.load(event.target.result);
+                            if (tags.GPSLatitude && tags.GPSLongitude) {
+                                // Create a URL for the thumbnail
+                                const imgUrl = URL.createObjectURL(file);
+                                
+                                photoData.push({
+                                    lat: tags.GPSLatitude.description,
+                                    lon: tags.GPSLongitude.description,
+                                    time: tags.DateTimeOriginal ? tags.DateTimeOriginal.description : "Unknown Time",
+                                    name: file.name,
+                                    url: imgUrl
+                                });
+                            }
+                        } catch (e) { console.error(e); }
+                        resolve();
+                    };
+                    reader.readAsArrayBuffer(file);
+                });
+            }
+
+            // 1. Sort by time so the line follows the actual trip order
+            photoData.sort((a, b) => new Date(a.time.replace(/:/g, '-')) - new Date(b.time.replace(/:/g, '-')));
+
+            // 2. Draw the Path (Line)
+            const pathPoints = photoData.map(p => [p.lat, p.lon]);
+            if (pathPoints.length > 1) {
+                L.polyline(pathPoints, {color: 'blue', weight: 3, opacity: 0.6, dashArray: '10, 10'}).addTo(map);
+            }
+
+            // 3. Add Markers with Thumbnails
+            photoData.forEach(p => {
+                const popupContent = `
+                    <div style="text-align:center">
+                        <b>${p.time}</b><br>
+                        <img src="${p.url}" class="thumb"><br>
+                        ${p.name}
+                    </div>
+                `;
+                L.marker([p.lat, p.lon]).addTo(map).bindPopup(popupContent);
+            });
+
+            // Zoom to fit all markers
+            if (pathPoints.length > 0) {
+                const bounds = new L.LatLngBounds(pathPoints);
+                map.fitBounds(bounds, {padding: [50, 50]});
+            }
+        });
+    </script>
+</body>
+</html>
